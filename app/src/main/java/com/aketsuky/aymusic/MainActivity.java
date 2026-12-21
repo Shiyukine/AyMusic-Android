@@ -388,6 +388,19 @@ public class MainActivity extends AppCompatActivity {
         }
         CookieManager.getInstance().setAcceptCookie(true);
         CookieManager.getInstance().setAcceptThirdPartyCookies(webView,true);
+        // Request body bridge: runs in every frame (iframes included), see res/raw/body_bridge.js
+        if(WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+            try (InputStream bridgeIs = getResources().openRawResource(R.raw.body_bridge)) {
+                ByteArrayOutputStream bridgeBaos = new ByteArrayOutputStream();
+                byte[] bridgeBuf = new byte[4096];
+                int bridgeLen;
+                while((bridgeLen = bridgeIs.read(bridgeBuf)) > -1) bridgeBaos.write(bridgeBuf, 0, bridgeLen);
+                WebViewCompat.addDocumentStartJavaScript(webView, new String(bridgeBaos.toByteArray(), StandardCharsets.UTF_8), Collections.singleton("*"));
+            } catch (Exception e) {
+                Log.e("BodyBridge", "cannot install the request body bridge", e);
+            }
+        }
+        else Log.e("BodyBridge", "DOCUMENT_START_SCRIPT not supported: POST bodies of intercepted requests will be missing");
         webView.addJavascriptInterface(new WebAppInterface(this, webView, this), "boundobject");
         webView.setLayerType(View.LAYER_TYPE_HARDWARE, null);
         if (WebViewFeature.isFeatureSupported(WebViewFeature.WEBVIEW_MEDIA_INTEGRITY_API_STATUS)) {
@@ -498,6 +511,15 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
+    // getInputStream() throws FileNotFoundException on HTTP >= 400: read the error body instead so the page sees the real status
+    private static InputStream responseStream(HttpURLConnection connection) throws Exception {
+        if(connection.getResponseCode() >= 400) {
+            InputStream err = connection.getErrorStream();
+            return err != null ? err : new ByteArrayInputStream(new byte[0]);
+        }
+        return connection.getInputStream();
+    }
+
     @OptIn(markerClass = UnstableApi.class)
     private WebResourceResponse WVshouldInterceptRequest(MainActivity main, WebView view, WebResourceRequest request) {
         if (request.getUrl() != null && !Adblock.isAGoodUrl(request.getUrl().toString()))
@@ -591,15 +613,14 @@ public class MainActivity extends AppCompatActivity {
                 connection.setInstanceFollowRedirects(false);
                 connection.setRequestMethod(request.getMethod());
                 String mimeType = Utils.getMimetypeFromUrl(urlrewrite);
-                if(request.getMethod().toLowerCase().equals("post") && WebAppInterface.postData != null) {
-                    connection.setDoOutput(true);
-                    OutputStream os = connection.getOutputStream();
-                    OutputStreamWriter osw = new OutputStreamWriter(os, StandardCharsets.UTF_8);
-                    osw.write(WebAppInterface.postData);
-                    osw.flush();
-                    osw.close();
-                    os.close();
-                    WebAppInterface.postData = null;
+                byte[] postBody = null;
+                if(request.getMethod().toLowerCase().equals("post")) {
+                    // binary-safe body (base64 from JS), else legacy String body
+                    postBody = WebAppInterface.takePostBody(urlrewrite);
+                    if(postBody == null && WebAppInterface.postData != null) {
+                        postBody = WebAppInterface.postData.getBytes(StandardCharsets.UTF_8);
+                        WebAppInterface.postData = null;
+                    }
                 }
                 for(Map.Entry<String, String> head : request.getRequestHeaders().entrySet()) {
                     connection.addRequestProperty(head.getKey(), head.getValue());
@@ -608,9 +629,21 @@ public class MainActivity extends AppCompatActivity {
                 if(view == null) {
                     connection.setRequestProperty("user-agent", userAgent);
                 }
+                else {
+                    if(urlrewrite.contains("youtube.com"))
+                        connection.setRequestProperty("user-agent", "Chrome");
+                }
                 String cookieUrl = "https://" + request.getUrl().getHost().replace("www.", "") + "/";
                 if(CookieManager.getInstance().getCookie(urlrewrite) != null) {
                     connection.setRequestProperty("Cookie", CookieManager.getInstance().getCookie(urlrewrite));
+                }
+                // the body is written after all headers are set (headers cannot be changed once the stream is opened)
+                if(postBody != null) {
+                    connection.setDoOutput(true);
+                    connection.setFixedLengthStreamingMode(postBody.length);
+                    try (OutputStream os = connection.getOutputStream()) {
+                        os.write(postBody);
+                    }
                 }
                 connection.connect();
                 if(connection.getResponseCode() >= 300 && connection.getResponseCode() <= 399) {
@@ -667,7 +700,7 @@ public class MainActivity extends AppCompatActivity {
                 HashMap<String, String> overrides = ScriptInjecter.haveOverrideResponseForRequest(urlrewrite, connection.getHeaderFields());
                 if(ScriptInjecter.haveScriptForUrl(urlrewrite) || overrides != null) {
                     //String nhtml = resp.body().string();
-                    InputStream in = connection.getInputStream();
+                    InputStream in = responseStream(connection);
                     ByteArrayOutputStream baos = new ByteArrayOutputStream();
                     byte[] buffer = new byte[1024];
                     int len;
@@ -708,7 +741,7 @@ public class MainActivity extends AppCompatActivity {
                 }
                 else {
                     //is = Objects.requireNonNull(resp.body()).byteStream();
-                    InputStream in = connection.getInputStream();
+                    InputStream in = responseStream(connection);
                     ByteArrayOutputStream baos = new ByteArrayOutputStream();
                     byte[] buffer = new byte[1024];
                     int len;

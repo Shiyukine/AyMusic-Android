@@ -429,6 +429,41 @@ public class WebAppInterface {
         WebAppInterface.postData = data;
     }
 
+    // Binary-safe request bodies, keyed by URL without query string.
+    // setPostData() above goes through a String (UTF-8), which corrupts binary bodies such as gzip.
+    // A FIFO queue per URL, so two in-flight requests to the same URL do not overwrite each other.
+    // Sent by res/raw/body_bridge.js, consumed by shouldInterceptRequest.
+    private static final int MAX_QUEUED_BODIES_PER_URL = 16;
+    private static final java.util.concurrent.ConcurrentHashMap<String, java.util.concurrent.ConcurrentLinkedQueue<byte[]>> postBodies = new java.util.concurrent.ConcurrentHashMap<>();
+
+    private static String postBodyKey(String url) {
+        int q = url.indexOf('?');
+        return q >= 0 ? url.substring(0, q) : url;
+    }
+
+    // Does the app intercept this URL (so that its body is worth sending)? Same rules as shouldInterceptRequest.
+    @JavascriptInterface
+    public boolean shouldCaptureBody(String url) {
+        return ScriptInjecter.haveInterceptAllWebRequest(url) || ScriptInjecter.haveBypassRequest(url);
+    }
+
+    @JavascriptInterface
+    public void setPostBodyBase64(String url, String base64) {
+        try {
+            byte[] bytes = android.util.Base64.decode(base64, android.util.Base64.DEFAULT);
+            java.util.concurrent.ConcurrentLinkedQueue<byte[]> queue = postBodies.computeIfAbsent(postBodyKey(url), k -> new java.util.concurrent.ConcurrentLinkedQueue<>());
+            queue.add(bytes);
+            while (queue.size() > MAX_QUEUED_BODIES_PER_URL) queue.poll(); // never consumed: drop the oldest
+        } catch (IllegalArgumentException e) {
+            e.printStackTrace();
+        }
+    }
+
+    public static byte[] takePostBody(String url) {
+        java.util.concurrent.ConcurrentLinkedQueue<byte[]> queue = postBodies.get(postBodyKey(url));
+        return queue == null ? null : queue.poll();
+    }
+
     @JavascriptInterface
     public void syncCookies() {
         CookieManager.getInstance().setAcceptCookie(true);
