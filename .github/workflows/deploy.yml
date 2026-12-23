@@ -30,8 +30,7 @@ jobs:
     runs-on: ubuntu-latest
     environment: production
     env:
-      # To go live, change AyMusic_Test to AyMusic
-      REMOTE_DIR: AyMusic_Test
+      REMOTE_DIR: AyMusic
       FILES_BASE_URL: https://files.aketsuky.com/dl
     steps:
       - name: Check that this runs on a tag
