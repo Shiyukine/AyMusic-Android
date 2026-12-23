@@ -32,7 +32,8 @@ android {
         minSdkVersion 24
         targetSdkVersion 37
         versionCode 15
-        versionName "0.3.8"
+        // CI passes the version of the tag (-PappVersion). versionCode must be raised by hand.
+        versionName = project.findProperty("appVersion") ?: "0.3.8"
 
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
     }

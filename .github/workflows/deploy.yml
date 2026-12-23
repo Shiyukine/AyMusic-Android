@@ -1,0 +1,76 @@
+# Uploads the APK of a published release to the update server.
+# Also runs by hand: Actions tab > deploy > Run workflow, and pick a release tag.
+# The APK comes from the build run of the same tag (GitHub keeps it 90 days).
+#
+# Secrets of the "production" environment:
+#   DEPLOY_SSH_KEY        key of the "deploy" user for aketsuky.com (update_*.json)
+#   DEPLOY_SSH_KEY_FILES  key of the "deploy" user for files.aketsuky.com (the APK)
+#   DEPLOY_HOST           server address
+#   DEPLOY_KNOWN_HOSTS    output of: ssh-keyscan -t ed25519 <host>
+# Repository variable, only if SSH is not on port 22:
+#   DEPLOY_PORT
+#
+# The server limits each key to one site's dl/ folder, so REMOTE_DIR is relative to it.
+name: deploy
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+# Never two uploads at the same time
+concurrency: deploy
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: production
+    env:
+      # To go live, change AyMusic_Test to AyMusic
+      REMOTE_DIR: AyMusic_Test
+      FILES_BASE_URL: https://files.aketsuky.com/dl
+    steps:
+      - name: Check that this runs on a tag
+        run: |
+          [ "$GITHUB_REF_TYPE" = tag ] || { echo "Pick a release tag in 'Use workflow from'"; exit 1; }
+      - uses: actions/checkout@v7
+      - name: Find the build of this tag
+        id: build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          id=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow build.yml --branch "$GITHUB_REF_NAME" \
+            --status success --limit 1 --json databaseId --jq '.[0].databaseId')
+          [ -n "$id" ] || { echo "No successful build for $GITHUB_REF_NAME"; exit 1; }
+          echo "id=$id" >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@v8
+        with:
+          name: apk
+          path: in
+          run-id: ${{ steps.build.outputs.id }}
+          github-token: ${{ github.token }}
+      - run: python3 .github/scripts/stage_update.py in site "$FILES_BASE_URL/$REMOTE_DIR"
+      - name: Upload
+        env:
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_SSH_KEY_FILES: ${{ secrets.DEPLOY_SSH_KEY_FILES }}
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+          DEPLOY_PORT: ${{ vars.DEPLOY_PORT || '22' }}
+        run: |
+          install -m 700 -d ~/.ssh
+          install -m 600 /dev/null ~/.ssh/json_key
+          install -m 600 /dev/null ~/.ssh/files_key
+          printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/json_key
+          printf '%s\n' "$DEPLOY_SSH_KEY_FILES" > ~/.ssh/files_key
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          ssh="ssh -p $DEPLOY_PORT -o IdentitiesOnly=yes -o BatchMode=yes"
+          dest="deploy@$DEPLOY_HOST:$REMOTE_DIR/"
+          # APK first, JSON last: the app never sees a new version before its APK is there.
+          # The key used decides the site: the server ties each key to one folder.
+          rsync -rtpc --delay-updates -e "$ssh -i $HOME/.ssh/files_key" --exclude='/*.json' site/ "$dest"
+          rsync -rtpc --delay-updates -e "$ssh -i $HOME/.ssh/json_key" site/*.json "$dest"
