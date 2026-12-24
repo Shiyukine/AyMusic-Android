@@ -9,6 +9,7 @@ import androidx.webkit.WebViewMediaIntegrityApiStatusConfig;
 import android.content.Intent;
 import android.content.res.AssetManager;
 import android.graphics.Bitmap;
+import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.util.Log;
@@ -67,6 +68,21 @@ public class WebViewPopup extends AppCompatActivity {
         });
         webView.getSettings().setAllowFileAccess(true);
         webView.getSettings().setAllowContentAccess(true);
+        String ua = webView.getSettings().getUserAgentString();
+        String newUA;
+        String spotifyUA;
+        Pattern pattern = Pattern.compile("Chrome/([0-9]+\\.[0-9]+\\.[0-9]+\\.[0-9]+)");
+        Matcher matcher = pattern.matcher(ua);
+        if (matcher.find()) {
+            String chromeVersion = matcher.group(1);
+            Log.i("UA", "Chrome version: " + chromeVersion);
+            newUA = "Mozilla/5.0 (Windows NT 10.0; WOW64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/" + chromeVersion + " Safari/537.36";
+            spotifyUA = "Mozilla/5.0 (Linux; Android 16; Pixel 10) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/" + chromeVersion + " Mobile Safari/537.36";
+        } else {
+            newUA = "";
+            spotifyUA = "";
+            Log.e("UA", "Chrome version not found.");
+        }
         webView.setWebViewClient(new WebViewClient() {
             @Override
             public void onPageFinished(WebView view, String url) {
@@ -92,21 +108,12 @@ public class WebViewPopup extends AppCompatActivity {
 
             @Override
             public void onPageStarted(WebView view, String url, Bitmap favicon) {
-                if(url.contains("google"))
-                    view.getSettings().setUserAgentString("Chrome");
-                else {
-                    String ua = view.getSettings().getUserAgentString();
-                    Pattern pattern = Pattern.compile("Chrome/([0-9]+\\.[0-9]+\\.[0-9]+\\.[0-9]+)");
-                    Matcher matcher = pattern.matcher(ua);
-                    if (matcher.find()) {
-                        String chromeVersion = matcher.group(1);
-                        Log.i("UA", "Chrome version: " + chromeVersion);
-                        view.getSettings().setUserAgentString("Mozilla/5.0 (Windows NT 10.0; WOW64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/" + chromeVersion + " Safari/537.36");
-                    } else {
-                        Log.e("UA", "Chrome version not found.");
-                    }
-                }
-                //super.onPageStarted(view, url, favicon);
+                String uaToSet;
+                String host = Uri.parse(url).getHost();
+                if (host != null && (host.equals("spotify.com") || host.endsWith(".spotify.com"))) uaToSet = spotifyUA;
+                else if (url.contains("google")) uaToSet = "Chrome";
+                else uaToSet = newUA;
+                view.getSettings().setUserAgentString(uaToSet);
             }
         });
         //load();
