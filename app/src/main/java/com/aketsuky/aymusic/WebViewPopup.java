@@ -42,8 +42,45 @@ import java.util.regex.Pattern;
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
 import okhttp3.Response;
+import android.util.Base64;
+import android.webkit.JavascriptInterface;
+import androidx.webkit.WebViewCompat;
+import org.json.JSONObject;
+import java.io.ByteArrayOutputStream;
+import java.util.Collections;
+import java.util.Queue;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.TimeUnit;
+import okhttp3.MediaType;
+import okhttp3.RequestBody;
+import androidx.webkit.UserAgentMetadata;
+import java.util.Arrays;
 
 public class WebViewPopup extends AppCompatActivity {
+
+    // setUserAgentString leaves sec-ch-ua* and navigator.userAgentData saying "Android WebView"
+    private static UserAgentMetadata desktopClientHints(String chromeVersion) {
+        String major = chromeVersion.split("\\.")[0];
+        return new UserAgentMetadata.Builder()
+                .setBrandVersionList(Arrays.asList(
+                        brand("Google Chrome", major, chromeVersion),
+                        brand("Not/A)Brand", "8", "8.0.0.0"),
+                        brand("Chromium", major, chromeVersion)))
+                .setFullVersion(chromeVersion)
+                .setPlatform("Windows")
+                .setPlatformVersion("10.0.0")
+                .setArchitecture("x86")
+                .setBitness(32)
+                .setWow64(true)
+                .setModel("")
+                .setMobile(false)
+                .build();
+    }
+
+    private static UserAgentMetadata.BrandVersion brand(String name, String major, String full) {
+        return new UserAgentMetadata.BrandVersion.Builder().setBrand(name).setMajorVersion(major).setFullVersion(full).build();
+    }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -70,17 +107,19 @@ public class WebViewPopup extends AppCompatActivity {
         webView.getSettings().setAllowContentAccess(true);
         String ua = webView.getSettings().getUserAgentString();
         String newUA;
-        String spotifyUA;
+        UserAgentMetadata desktopHints;
+        boolean hintsSupported = WebViewFeature.isFeatureSupported(WebViewFeature.USER_AGENT_METADATA);
+        UserAgentMetadata defaultHints = hintsSupported ? WebSettingsCompat.getUserAgentMetadata(webView.getSettings()) : null;
         Pattern pattern = Pattern.compile("Chrome/([0-9]+\\.[0-9]+\\.[0-9]+\\.[0-9]+)");
         Matcher matcher = pattern.matcher(ua);
         if (matcher.find()) {
             String chromeVersion = matcher.group(1);
             Log.i("UA", "Chrome version: " + chromeVersion);
             newUA = "Mozilla/5.0 (Windows NT 10.0; WOW64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/" + chromeVersion + " Safari/537.36";
-            spotifyUA = "Mozilla/5.0 (Linux; Android 16; Pixel 10) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/" + chromeVersion + " Mobile Safari/537.36";
+            desktopHints = hintsSupported ? desktopClientHints(chromeVersion) : null;
         } else {
+            desktopHints = null;
             newUA = "";
-            spotifyUA = "";
             Log.e("UA", "Chrome version not found.");
         }
         webView.setWebViewClient(new WebViewClient() {
@@ -109,10 +148,11 @@ public class WebViewPopup extends AppCompatActivity {
             @Override
             public void onPageStarted(WebView view, String url, Bitmap favicon) {
                 String uaToSet;
-                String host = Uri.parse(url).getHost();
-                if (host != null && (host.equals("spotify.com") || host.endsWith(".spotify.com"))) uaToSet = spotifyUA;
-                else if (url.contains("google")) uaToSet = "Chrome";
+                if (url.contains("google")) uaToSet = "Chrome";
                 else uaToSet = newUA;
+                // client hints must match the UA; set them first, changing the UA reloads the page
+                if (desktopHints != null)
+                    WebSettingsCompat.setUserAgentMetadata(view.getSettings(), uaToSet.equals(newUA) ? desktopHints : defaultHints);
                 view.getSettings().setUserAgentString(uaToSet);
             }
         });
@@ -139,6 +179,11 @@ public class WebViewPopup extends AppCompatActivity {
             WebSettingsCompat.setWebViewMediaIntegrityApiStatus(webViewSettings, config);
         }
         webView.setLayerType(View.LAYER_TYPE_HARDWARE, null);
+        // otherwise the first request still says "Android WebView"
+        if (desktopHints != null && !baseUrl.contains("google")) {
+            webViewSettings.setUserAgentString(newUA);
+            WebSettingsCompat.setUserAgentMetadata(webViewSettings, desktopHints);
+        }
         webView.loadUrl(baseUrl);
     }
 

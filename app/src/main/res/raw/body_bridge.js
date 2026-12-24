@@ -50,6 +50,8 @@
                         send(absUrl, typeof Blob !== 'undefined' && body instanceof Blob ? await body.arrayBuffer() : syncBytes(body));
                     } else if (isRequest && input.body) {
                         send(absUrl, await input.clone().arrayBuffer());
+                    } else {
+                        send(absUrl, new ArrayBuffer(0));
                     }
                 }
             }
@@ -71,7 +73,7 @@
         const xhr = this;
         const args = arguments;
         try {
-            if (body != null && xhr.__bbMethod && xhr.__bbMethod !== 'GET' && xhr.__bbMethod !== 'HEAD') {
+            if (xhr.__bbMethod && xhr.__bbMethod !== 'GET' && xhr.__bbMethod !== 'HEAD') {
                 const absUrl = new URL(String(xhr.__bbUrl), location.href).href;
                 if (wanted(absUrl)) {
                     if (typeof Blob !== 'undefined' && body instanceof Blob) {
@@ -82,7 +84,7 @@
                         );
                         return;
                     }
-                    send(absUrl, syncBytes(body));
+                    send(absUrl, body == null ? new ArrayBuffer(0) : syncBytes(body));
                 }
             }
         } catch (e) {
