@@ -8,7 +8,11 @@ With AyMusic you can do this without any problems. Create a playlist, add your m
 This repository is the Android application for AyMusic.
 
 ## How to use the app (development mode)
-1. In `app/src/main/assets/main.js`, modify the line `94` to `if (true)` to use our public production server
+1. (Optional) To use your own server instead of our public production server, create a `.env` file at the root of the project:
+   ```
+   CUSTOM_SERV_URL="https://example.com/"
+   ```
+   It is read at build time, so rebuild the app after changing it. It is ignored in release builds.
 2. Compile
 
 ## How to do a release build

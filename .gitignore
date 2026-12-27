@@ -31,3 +31,4 @@ captures/
 *.apk
 output.json
 *.log
+.env

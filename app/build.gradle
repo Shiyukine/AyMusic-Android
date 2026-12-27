@@ -1,5 +1,26 @@
+import groovy.json.JsonOutput
+
 plugins {
     id 'com.android.application'
+}
+
+// Reads the optional .env file at the root of the project (KEY=VALUE lines, # for comments)
+def loadEnv() {
+    def env = [:]
+    def envFile = rootProject.file(".env")
+    if (envFile.exists()) {
+        envFile.eachLine("UTF-8") { line ->
+            line = line.trim()
+            int sep = line.indexOf("=")
+            if (line.startsWith("#") || sep < 1) return
+            def value = line.substring(sep + 1).trim()
+            if (value.length() > 1 && value[0] in ['"', "'"] && value.endsWith(value[0])) {
+                value = value.substring(1, value.length() - 1)
+            }
+            env[line.substring(0, sep).trim()] = value
+        }
+    }
+    return env
 }
 
 android {
@@ -14,9 +35,13 @@ android {
     android.applicationVariants.configureEach { variant ->
         if (variant.getName() == "release") {
             buildConfigField "boolean", "IS_RELEASE", "true"
+            // custom env is not allowed for release builds
+            buildConfigField "String", "ENV_JSON", '"{}"'
             variant.mergedFlavor.manifestPlaceholders = [appName: "AyMusic"]
         } else {
             buildConfigField "boolean", "IS_RELEASE", "false"
+            // encoded twice: the env as JSON, then that JSON as a Java string literal
+            buildConfigField "String", "ENV_JSON", JsonOutput.toJson(JsonOutput.toJson(loadEnv()))
             variant.mergedFlavor.applicationId = "com.aketsuky.aymusic.debug"
             variant.mergedFlavor.manifestPlaceholders = [appName: "AyMusic Dev"]
         }
